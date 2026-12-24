@@ -44,9 +44,10 @@ export function MiraculousApp() {
     null
   );
 
-  // Shockwave pulse trigger & color whenever user answers or clicks Next
+  // Shockwave pulse trigger, color, and surging Kwamis whenever user answers or clicks Next
   const [pulseKey, setPulseKey] = useState(0);
   const [pulseColor, setPulseColor] = useState("#E61E3A");
+  const [surgingKwamiIds, setSurgingKwamiIds] = useState<KwamiId[]>([]);
 
   // Hydrate saved progress from localStorage on mount
   useEffect(() => {
@@ -89,12 +90,33 @@ export function MiraculousApp() {
     });
   };
 
+  const liveEvaluation = useMemo(() => {
+    if (Object.keys(answers).length === 0) return null;
+    return evaluateQuiz(answers);
+  }, [answers]);
+
   const leadingKwami = useMemo(() => {
     if (result && (phase === "revealing" || phase === "results")) {
       return result.primary.kwami;
     }
-    return getLeadingKwami(answers);
-  }, [answers, phase, result]);
+    return liveEvaluation?.primary.kwami ?? getLeadingKwami(answers);
+  }, [answers, liveEvaluation, phase, result]);
+
+  const topTwoKwamiIds = useMemo<[KwamiId, KwamiId]>(() => {
+    if (result && (phase === "revealing" || phase === "results")) {
+      return [
+        result.primary.kwami.id,
+        result.runnerUps[0]?.kwami.id ?? "plagg",
+      ];
+    }
+    if (liveEvaluation) {
+      return [
+        liveEvaluation.primary.kwami.id,
+        liveEvaluation.runnerUps[0]?.kwami.id ?? "plagg",
+      ];
+    }
+    return ["tikki", "plagg"];
+  }, [liveEvaluation, phase, result]);
 
   const progressFraction = useMemo(() => {
     return Object.keys(answers).length / QUESTIONS.length;
@@ -148,7 +170,7 @@ export function MiraculousApp() {
       const currentQ = QUESTIONS[currentIndex];
       const chosenOption = currentQ?.options.find((o) => o.label === label);
 
-      // Extract the highest-boosted Kwami on this option for immediate shockwave color
+      // Extract the 2–4 Kwamis that earned boosts from this answer so they surge forward!
       let optionColor = leadingKwami.colors.primary;
       if (chosenOption) {
         const entries = Object.entries(chosenOption.kwamiBoosts) as [
@@ -156,6 +178,8 @@ export function MiraculousApp() {
           number,
         ][];
         entries.sort((a, b) => b[1] - a[1]);
+        const boostedIds = entries.map(([kid]) => kid);
+        setSurgingKwamiIds(boostedIds);
         const topId = entries[0]?.[0];
         if (topId && KWAMI_MAP[topId]) {
           optionColor = KWAMI_MAP[topId].colors.primary;
@@ -214,11 +238,13 @@ export function MiraculousApp() {
 
   return (
     <div className="relative min-h-screen w-full overflow-x-hidden text-amber-50 selection:bg-rose-500/40 selection:text-white">
-      {/* Persistent Interactive 3D Miracle Box Stage at z-0 (above body #070510) */}
+      {/* Persistent Interactive 3D Miracle Box & Flying Kwamis Stage at z-0 */}
       <MiracleBoxStage
         is3DEnabled={is3DEnabled}
         phase={phase}
         activeKwami={leadingKwami ?? KWAMI_MAP.tikki}
+        topTwoKwamiIds={topTwoKwamiIds}
+        surgingKwamiIds={surgingKwamiIds}
         progress={progressFraction}
         isGimmi={Boolean(
           result?.isGimmiUnlocked &&

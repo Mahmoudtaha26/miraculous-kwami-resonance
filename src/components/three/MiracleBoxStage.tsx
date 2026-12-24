@@ -97,7 +97,8 @@ class WebGLErrorBoundary extends Component<
   }
 }
 
-interface MiracleBoxStageProps extends Omit<MiracleBoxSceneProps, "onWebGLError"> {
+interface MiracleBoxStageProps
+  extends Omit<MiracleBoxSceneProps, "onWebGLError"> {
   is3DEnabled: boolean;
 }
 
@@ -105,6 +106,8 @@ export function MiracleBoxStage({
   is3DEnabled,
   phase,
   activeKwami,
+  topTwoKwamiIds,
+  surgingKwamiIds,
   progress,
   isGimmi,
   pulseKey,
@@ -154,6 +157,8 @@ export function MiracleBoxStage({
         <MiracleBoxScene
           phase={phase}
           activeKwami={activeKwami}
+          topTwoKwamiIds={topTwoKwamiIds}
+          surgingKwamiIds={surgingKwamiIds}
           progress={progress}
           isGimmi={isGimmi}
           pulseKey={pulseKey}

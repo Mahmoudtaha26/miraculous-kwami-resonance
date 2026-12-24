@@ -1,16 +1,19 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Float, Sparkles } from "@react-three/drei";
+import { Billboard, Float, Html, Sparkles, useTexture } from "@react-three/drei";
 import * as THREE from "three";
-import { STANDARD_KWAMIS } from "@/data/kwamis";
+import { KWAMI_MAP, STANDARD_KWAMIS } from "@/data/kwamis";
+import { assetUrl } from "@/lib/assets";
 import { soundEngine } from "@/lib/audio";
-import type { AppPhase, Kwami } from "@/types/miraculous";
+import type { AppPhase, Kwami, KwamiId } from "@/types/miraculous";
 
 export interface MiracleBoxSceneProps {
   phase: AppPhase;
   activeKwami: Kwami;
+  topTwoKwamiIds: [KwamiId, KwamiId];
+  surgingKwamiIds: KwamiId[];
   progress: number; // 0 to 1
   isGimmi: boolean;
   pulseKey: number;
@@ -18,21 +21,17 @@ export interface MiracleBoxSceneProps {
   onWebGLError?: (msg: string) => void;
 }
 
-const ZODIAC_COUNT = 12;
-
 /**
  * Tracks mouse pointer globally (even when hovering over translucent UI cards)
- * so camera parallax and orb interaction never stall behind foreground panels.
+ * so camera parallax and Kwami cursor attraction remain silky-smooth everywhere.
  */
 function useGlobalPointer() {
   const pointerRef = useRef({ x: 0, y: 0 });
 
   useEffect(() => {
     const handleMove = (e: PointerEvent) => {
-      const nx = (e.clientX / window.innerWidth) * 2 - 1;
-      const ny = -(e.clientY / window.innerHeight) * 2 + 1;
-      pointerRef.current.x = nx;
-      pointerRef.current.y = ny;
+      pointerRef.current.x = (e.clientX / window.innerWidth) * 2 - 1;
+      pointerRef.current.y = -(e.clientY / window.innerHeight) * 2 + 1;
     };
     window.addEventListener("pointermove", handleMove, { passive: true });
     return () => window.removeEventListener("pointermove", handleMove);
@@ -42,9 +41,56 @@ function useGlobalPointer() {
 }
 
 /**
- * Smooth camera rig with live mouse parallax across all phases so the
- * Miracle Box, golden zodiac rings, volumetric shafts, and 20 Kwami orbs
- * boldly frame the UI at all times.
+ * Soft radial glow sprite texture for Kwami auras & trailing energy motes.
+ */
+function useGlowTexture() {
+  return useMemo(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+      grad.addColorStop(0, "rgba(255,255,255,1)");
+      grad.addColorStop(0.3, "rgba(255,245,220,0.75)");
+      grad.addColorStop(0.65, "rgba(255,215,150,0.22)");
+      grad.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 64, 64);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+  }, []);
+}
+
+/**
+ * Soft feathered vertical alpha gradient for volumetric temple light shafts.
+ */
+function useBeamAlphaTexture() {
+  return useMemo(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 256;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      const grad = ctx.createLinearGradient(0, 0, 0, 256);
+      grad.addColorStop(0, "rgba(255,255,255,0)");
+      grad.addColorStop(0.25, "rgba(255,255,255,0.42)");
+      grad.addColorStop(0.75, "rgba(255,255,255,0.85)");
+      grad.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 64, 256);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+  }, []);
+}
+
+/**
+ * Smooth camera choreographer with live mouse parallax so the open Miracle Box
+ * and all swirling Kwamis dramatically frame every phase.
  */
 function CameraRig({
   phase,
@@ -63,7 +109,6 @@ function CameraRig({
     const t = state.clock.elapsedTime;
     const smooth = Math.min(1, delta * 3.0);
 
-    // Blend global pointer with R3F pointer for seamless parallax everywhere
     const mx = globalPointer.current.x || state.pointer.x;
     const my = globalPointer.current.y || state.pointer.y;
 
@@ -71,33 +116,35 @@ function CameraRig({
     const parallaxY = my * 0.65;
 
     if (phase === "landing") {
+      // Slightly elevated angle so the open Miracle Box compartments & Yin-Yang shine clearly
       targetPos.set(
-        Math.sin(t * 0.22) * 0.55 + parallaxX,
-        2.15 + parallaxY,
-        6.1
+        Math.sin(t * 0.22) * 0.45 + parallaxX,
+        3.25 + parallaxY * 0.6,
+        5.9
       );
-      lookAtTarget.set(parallaxX * 0.15, 0.25, 0);
+      lookAtTarget.set(parallaxX * 0.15, 0.15, 0);
     } else if (phase === "opening") {
-      targetPos.set(parallaxX * 0.6, 2.75 + parallaxY * 0.4, 4.9);
-      lookAtTarget.set(0, 0.55, 0);
+      targetPos.set(parallaxX * 0.5, 3.6 + parallaxY * 0.4, 4.9);
+      lookAtTarget.set(0, 0.35, 0);
     } else if (phase === "quiz") {
-      const actSwing = Math.sin(progress * Math.PI * 2) * 0.9;
+      const actSwing = Math.sin(progress * Math.PI * 2) * 0.85;
       targetPos.set(
         actSwing + parallaxX * 1.25,
-        2.1 + Math.sin(t * 0.35) * 0.16 + parallaxY * 0.75,
-        6.35
+        2.85 + Math.sin(t * 0.35) * 0.14 + parallaxY * 0.7,
+        6.45
       );
-      lookAtTarget.set(parallaxX * 0.18, 0.25, 0);
+      lookAtTarget.set(parallaxX * 0.18, 0.3, 0);
     } else if (phase === "revealing") {
-      targetPos.set(Math.sin(t * 1.6) * 0.45, 1.55, 4.5);
-      lookAtTarget.set(0, 0.75, 0);
+      targetPos.set(Math.sin(t * 1.5) * 0.4, 2.2, 4.8);
+      lookAtTarget.set(0, 0.85, 0);
     } else {
+      // Results finale: Hero spotlight on the winning Kwami hovering above the Miracle Box
       targetPos.set(
-        Math.sin(t * 0.25) * 0.9 + parallaxX * 1.0,
-        1.95 + parallaxY * 0.6,
-        5.8
+        Math.sin(t * 0.25) * 0.75 + parallaxX * 0.85,
+        2.35 + parallaxY * 0.5,
+        5.6
       );
-      lookAtTarget.set(0, 0.65, 0);
+      lookAtTarget.set(0, 0.8, 0);
     }
 
     camera.position.lerp(targetPos, smooth);
@@ -108,8 +155,8 @@ function CameraRig({
 }
 
 /**
- * Dramatic expanding 3D shockwave ring & flash triggered whenever the user
- * chooses an answer (A/B/C/D) or advances to the next question.
+ * Dramatic expanding 3D shockwave ring & light flash triggered whenever
+ * the user selects an answer or advances to the next question.
  */
 function AnswerShockwave({
   pulseKey,
@@ -139,28 +186,28 @@ function AnswerShockwave({
     }
     const p = progressRef.current;
     const eased = 1 - Math.pow(1 - p, 3);
-    const fade = p < 1 ? Math.pow(1 - p, 1.6) : 0;
+    const fade = p < 1 ? Math.pow(1 - p, 1.5) : 0;
 
     if (ringRef.current && mat1Ref.current) {
-      const s = 0.6 + eased * 8.2;
+      const s = 0.7 + eased * 8.4;
       ringRef.current.scale.set(s, s, 1);
-      mat1Ref.current.opacity = fade * 0.92;
+      mat1Ref.current.opacity = fade * 0.88;
       mat1Ref.current.color.set(pulseColor);
     }
     if (ring2Ref.current && mat2Ref.current) {
-      const s2 = 0.4 + eased * 6.0;
+      const s2 = 0.5 + eased * 6.2;
       ring2Ref.current.scale.set(s2, s2, 1);
-      mat2Ref.current.opacity = fade * 0.7;
+      mat2Ref.current.opacity = fade * 0.68;
       mat2Ref.current.color.set("#FFE082");
     }
     if (flashLightRef.current) {
-      flashLightRef.current.intensity = fade * 16;
+      flashLightRef.current.intensity = fade * 15;
       flashLightRef.current.color.set(pulseColor);
     }
   });
 
   return (
-    <group position={[0, 0.35, 0]}>
+    <group position={[0, 0.45, 0]}>
       <pointLight
         ref={flashLightRef}
         color={pulseColor}
@@ -168,7 +215,7 @@ function AnswerShockwave({
         distance={18}
       />
       <mesh ref={ringRef} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.88, 1.05, 64]} />
+        <ringGeometry args={[0.88, 1.04, 64]} />
         <meshBasicMaterial
           ref={mat1Ref}
           color={pulseColor}
@@ -179,8 +226,8 @@ function AnswerShockwave({
           side={THREE.DoubleSide}
         />
       </mesh>
-      <mesh ref={ring2Ref} rotation={[Math.PI / 3, 0, 0]}>
-        <ringGeometry args={[0.92, 1.03, 64]} />
+      <mesh ref={ring2Ref} rotation={[Math.PI / 3.2, 0, 0]}>
+        <ringGeometry args={[0.92, 1.02, 64]} />
         <meshBasicMaterial
           ref={mat2Ref}
           color="#FFE082"
@@ -196,57 +243,7 @@ function AnswerShockwave({
 }
 
 /**
- * Generates a soft radial glowing orb texture for smooth round stardust particles
- * (eliminating default square WebGL point sprites).
- */
-function useGlowParticleTexture() {
-  return useMemo(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 64;
-    canvas.height = 64;
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-      grad.addColorStop(0, "rgba(255,255,255,1)");
-      grad.addColorStop(0.35, "rgba(255,245,220,0.85)");
-      grad.addColorStop(0.7, "rgba(255,220,180,0.22)");
-      grad.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 64, 64);
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.needsUpdate = true;
-    return tex;
-  }, []);
-}
-
-/**
- * Generates a soft feathered vertical gradient texture for cinematic volumetric light shafts.
- */
-function useBeamAlphaTexture() {
-  return useMemo(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 64;
-    canvas.height = 256;
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      const grad = ctx.createLinearGradient(0, 0, 0, 256);
-      grad.addColorStop(0, "rgba(255,255,255,0)");
-      grad.addColorStop(0.25, "rgba(255,255,255,0.45)");
-      grad.addColorStop(0.75, "rgba(255,255,255,0.85)");
-      grad.addColorStop(1, "rgba(255,255,255,0)");
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 64, 256);
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.needsUpdate = true;
-    return tex;
-  }, []);
-}
-
-/**
- * Volumetric Parisian Guardian temple light shafts rising from the Miracle Box
- * and angled celestial beams framing the sanctuary.
+ * Volumetric Parisian sanctuary light rays streaming upward out of the open Miracle Box.
  */
 function VolumetricTempleBeams({
   primaryHex,
@@ -268,67 +265,67 @@ function VolumetricTempleBeams({
   useFrame((state, delta) => {
     const t = state.clock.elapsedTime;
     const smooth = Math.min(1, delta * 2.5);
-    const pulse = 0.85 + Math.sin(t * 1.8) * 0.15;
-    const openBoost = phase === "landing" ? 0.55 : phase === "revealing" ? 1.5 : 1.0;
+    const pulse = 0.86 + Math.sin(t * 1.7) * 0.14;
+    const openBoost =
+      phase === "landing" ? 0.7 : phase === "revealing" ? 1.55 : 1.05;
 
     if (coreBeamRef.current) {
-      coreBeamRef.current.rotation.y = t * 0.25;
+      coreBeamRef.current.rotation.y = t * 0.22;
     }
     if (beamMatRef.current) {
       beamMatRef.current.color.lerp(targetPrimary, smooth);
-      beamMatRef.current.opacity = 0.16 * pulse * openBoost;
+      beamMatRef.current.opacity = 0.2 * pulse * openBoost;
     }
     if (leftMatRef.current) {
       leftMatRef.current.color.lerp(targetAccent, smooth);
-      leftMatRef.current.opacity = 0.11 * pulse;
+      leftMatRef.current.opacity = 0.12 * pulse;
     }
     if (rightMatRef.current) {
       rightMatRef.current.color.lerp(targetPrimary, smooth);
-      rightMatRef.current.opacity = 0.11 * pulse;
+      rightMatRef.current.opacity = 0.12 * pulse;
     }
   });
 
   return (
     <group>
-      {/* Central Rising Energy Pillar */}
-      <mesh ref={coreBeamRef} position={[0, 3.2, 0]}>
-        <cylinderGeometry args={[2.4, 0.55, 7.6, 32, 1, true]} />
+      {/* Rising Miraculous Sanctuary Pillar from Yin-Yang core */}
+      <mesh ref={coreBeamRef} position={[0, 4.2, 0]}>
+        <cylinderGeometry args={[2.2, 0.72, 11.5, 32, 1, true]} />
         <meshBasicMaterial
           ref={beamMatRef}
           color={primaryHex}
           alphaMap={beamAlpha}
           transparent
-          opacity={0.22}
+          opacity={0.18}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
           side={THREE.DoubleSide}
         />
       </mesh>
 
-      {/* Left Angled Temple God-Ray */}
-      <mesh position={[-4.2, 2.2, -2.5]} rotation={[0, 0, -0.38]}>
-        <coneGeometry args={[2.1, 10, 24, 1, true]} />
+      {/* Soft Tall Sanctuary Light Shafts extending seamlessly beyond viewport edges */}
+      <mesh position={[-5.2, 1.5, -3.5]} rotation={[0, 0, -0.22]}>
+        <cylinderGeometry args={[1.4, 2.2, 18, 24, 1, true]} />
         <meshBasicMaterial
           ref={leftMatRef}
           color={accentHex}
           alphaMap={beamAlpha}
           transparent
-          opacity={0.14}
+          opacity={0.075}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
           side={THREE.DoubleSide}
         />
       </mesh>
 
-      {/* Right Angled Temple God-Ray */}
-      <mesh position={[4.2, 2.2, -2.5]} rotation={[0, 0, 0.38]}>
-        <coneGeometry args={[2.1, 10, 24, 1, true]} />
+      <mesh position={[5.2, 1.5, -3.5]} rotation={[0, 0, 0.22]}>
+        <cylinderGeometry args={[1.4, 2.2, 18, 24, 1, true]} />
         <meshBasicMaterial
           ref={rightMatRef}
           color={primaryHex}
           alphaMap={beamAlpha}
           transparent
-          opacity={0.14}
+          opacity={0.075}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
           side={THREE.DoubleSide}
@@ -339,160 +336,739 @@ function VolumetricTempleBeams({
 }
 
 /**
- * 20 Colored Orbiting Kwami Energy Orbs (representing every standard canon Kwami)
- * arranged in a wide constellation framing the UI cards, with mouse attraction,
- * hover glow, and spatial pentatonic chimes.
+ * The ACTUAL Octagonal Chinese Miracle Box textured with `miracle-box-top.png`
+ * & `miracle-box-emissive.png` (showing the Yin-Yang Earrings/Ring center and all 5
+ * glowing Miraculous compartments), black lacquer sides with double golden side
+ * drawer medallions, metallic gold corner trim, and an animated hinged octagonal lid.
  */
-function OrbitingKwamiOrbs({
-  activeKwamiId,
-  globalPointer,
+function TexturedMiracleBox({
   phase,
-  pulseKey,
+  activeKwami,
 }: {
-  activeKwamiId: string;
-  globalPointer: React.MutableRefObject<{ x: number; y: number }>;
   phase: AppPhase;
-  pulseKey: number;
+  activeKwami: Kwami;
 }) {
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-  const meshRefs = useRef<(THREE.Group | null)[]>([]);
-  const pulseTimerRef = useRef(0);
-  const lastPulseRef = useRef(pulseKey);
+  const rootRef = useRef<THREE.Group>(null);
+  const lidPivotRef = useRef<THREE.Group>(null);
+  const boxLightRef = useRef<THREE.PointLight>(null);
+
+  const [topMap, emissiveMap] = useTexture([
+    assetUrl("/textures/miracle-box-top.png"),
+    assetUrl("/textures/miracle-box-emissive.png"),
+  ]);
 
   useEffect(() => {
-    if (pulseKey !== lastPulseRef.current) {
-      lastPulseRef.current = pulseKey;
-      pulseTimerRef.current = 1.0;
-    }
-  }, [pulseKey]);
+    topMap.colorSpace = THREE.SRGBColorSpace;
+    topMap.needsUpdate = true;
+    emissiveMap.colorSpace = THREE.SRGBColorSpace;
+    emissiveMap.needsUpdate = true;
+  }, [topMap, emissiveMap]);
 
-  const orbConfigs = useMemo(() => {
-    return STANDARD_KWAMIS.map((kwami, i) => {
-      const goldenAngle = i * 2.39996;
-      const tierRadius = i < 7 ? 3.25 + (i % 3) * 0.48 : 4.25 + (i % 4) * 0.42;
-      const baseY = ((i % 7) - 3) * 0.58 + (i % 2 === 0 ? 0.35 : -0.15);
-      const speed = (i % 2 === 0 ? 1 : -1) * (0.14 + (i % 5) * 0.032);
-      const size = i < 7 ? 0.165 : 0.135;
-      return { kwami, goldenAngle, tierRadius, baseY, speed, size };
-    });
-  }, []);
+  const glowColor = useMemo(
+    () => new THREE.Color(activeKwami.colors.glow),
+    [activeKwami.colors.glow]
+  );
+
+  // 8 side facet angles (aligned with cylinderGeometry 8-segment flat faces)
+  const facetAngles = useMemo(
+    () => Array.from({ length: 8 }, (_, i) => (i * Math.PI) / 4),
+    []
+  );
+  const cornerAngles = useMemo(
+    () => Array.from({ length: 8 }, (_, i) => (i * Math.PI) / 4 + Math.PI / 8),
+    []
+  );
 
   useFrame((state, delta) => {
     const t = state.clock.elapsedTime;
-    if (pulseTimerRef.current > 0) {
-      pulseTimerRef.current = Math.max(0, pulseTimerRef.current - delta * 1.4);
+    const smooth = Math.min(1, delta * 3.0);
+
+    if (rootRef.current) {
+      // Gentle breathing float & slow regal sway (keeps compartments facing forward!)
+      const sway =
+        phase === "landing"
+          ? Math.sin(t * 0.35) * 0.22
+          : Math.sin(t * 0.28) * 0.16;
+      rootRef.current.rotation.y = THREE.MathUtils.lerp(
+        rootRef.current.rotation.y,
+        sway,
+        smooth
+      );
+      // Slight forward tilt so viewers always admire the Yin-Yang & 5 compartments clearly
+      const targetTiltX = phase === "landing" ? 0.14 : 0.18;
+      rootRef.current.rotation.x = THREE.MathUtils.lerp(
+        rootRef.current.rotation.x,
+        targetTiltX,
+        smooth
+      );
+
+      const targetScale =
+        phase === "landing" ? 1.18 : phase === "quiz" ? 1.1 : 1.12;
+      rootRef.current.scale.setScalar(
+        THREE.MathUtils.lerp(rootRef.current.scale.x, targetScale, smooth)
+      );
     }
 
-    const mx = globalPointer.current.x * 4.5;
-    const my = globalPointer.current.y * 2.8;
-    const spreadBoost = phase === "revealing" ? 1.25 : 1.0;
-    const surge = 1 + pulseTimerRef.current * 0.32;
+    // Hinged lid smoothly opens wide from back hinge
+    if (lidPivotRef.current) {
+      const targetOpenAngle =
+        phase === "landing"
+          ? -1.18 // Open enough on landing to reveal the iconic Yin-Yang & jewels
+          : phase === "opening"
+            ? -1.58
+            : -1.46;
+      lidPivotRef.current.rotation.x = THREE.MathUtils.lerp(
+        lidPivotRef.current.rotation.x,
+        targetOpenAngle,
+        smooth
+      );
+    }
 
-    orbConfigs.forEach((cfg, i) => {
-      const grp = meshRefs.current[i];
-      if (!grp) return;
+    if (boxLightRef.current) {
+      boxLightRef.current.color.lerp(glowColor, smooth);
+      const targetIntensity =
+        phase === "revealing" ? 11.0 : phase === "opening" ? 9.5 : 5.5;
+      boxLightRef.current.intensity = THREE.MathUtils.lerp(
+        boxLightRef.current.intensity,
+        targetIntensity,
+        smooth
+      );
+    }
+  });
 
-      const angle = cfg.goldenAngle + t * cfg.speed;
-      const r = cfg.tierRadius * spreadBoost * surge;
-      let targetX = Math.cos(angle) * r;
-      let targetY = cfg.baseY + Math.sin(t * 1.1 + i) * 0.35;
-      const targetZ = Math.sin(angle) * (r * 0.65) - 0.5;
+  return (
+    <Float speed={1.5} rotationIntensity={0.06} floatIntensity={0.22}>
+      <group ref={rootRef} position={[0, -0.62, 0]}>
+        {/* Radiant point light rising from the open Yin-Yang center */}
+        <pointLight
+          ref={boxLightRef}
+          position={[0, 1.15, 0]}
+          color={activeKwami.colors.glow}
+          intensity={5.5}
+          distance={15}
+        />
 
-      // Subtle cursor attraction/repulsion for nearby orbs
+        {/* ===== BLACK LACQUER OCTAGONAL BODY ===== */}
+        {/* Rotate cylinder by PI/8 so flat faces align with front/back/left/right */}
+        <mesh rotation={[0, Math.PI / 8, 0]} castShadow receiveShadow>
+          <cylinderGeometry args={[1.82, 1.9, 1.12, 8]} />
+          <meshPhysicalMaterial
+            color="#110A12"
+            roughness={0.18}
+            metalness={0.22}
+            clearcoat={1}
+            clearcoatRoughness={0.08}
+          />
+        </mesh>
+
+        {/* Gold Top Rim Molding & Base Foot Ring */}
+        <mesh position={[0, 0.57, 0]} rotation={[0, Math.PI / 8, 0]}>
+          <cylinderGeometry args={[1.86, 1.86, 0.06, 8]} />
+          <meshStandardMaterial
+            color="#E8C55A"
+            emissive="#A67C00"
+            emissiveIntensity={0.45}
+            metalness={0.92}
+            roughness={0.18}
+          />
+        </mesh>
+        <mesh position={[0, -0.56, 0]} rotation={[0, Math.PI / 8, 0]}>
+          <cylinderGeometry args={[1.94, 1.96, 0.09, 8]} />
+          <meshStandardMaterial
+            color="#D4AF37"
+            emissive="#8A6600"
+            emissiveIntensity={0.35}
+            metalness={0.9}
+            roughness={0.2}
+          />
+        </mesh>
+
+        {/* 8 Metallic Gold Corner Ribs */}
+        {cornerAngles.map((ang, idx) => (
+          <mesh
+            key={`rib-${idx}`}
+            position={[Math.cos(ang) * 1.83, 0, Math.sin(ang) * 1.83]}
+            rotation={[0, -ang, 0]}
+          >
+            <boxGeometry args={[0.07, 1.14, 0.07]} />
+            <meshStandardMaterial
+              color="#E5C158"
+              emissive="#8F6B00"
+              emissiveIntensity={0.35}
+              metalness={0.92}
+              roughness={0.18}
+            />
+          </mesh>
+        ))}
+
+        {/* Iconic Double Golden Side Drawer Handles on each octagonal face (matching Image 1) */}
+        {facetAngles.map((ang, idx) => {
+          const r = 1.72;
+          return (
+            <group
+              key={`drawer-${idx}`}
+              position={[Math.sin(ang) * r, 0, Math.cos(ang) * r]}
+              rotation={[0, ang, 0]}
+            >
+              {/* Upper Zodiac Drawer Handle */}
+              <mesh position={[0, 0.16, 0.02]} rotation={[Math.PI / 2, 0, 0]}>
+                <cylinderGeometry args={[0.14, 0.14, 0.06, 20]} />
+                <meshStandardMaterial
+                  color="#F5D061"
+                  emissive="#B8860B"
+                  emissiveIntensity={0.55}
+                  metalness={0.92}
+                  roughness={0.18}
+                />
+              </mesh>
+              {/* Lower Zodiac Drawer Handle */}
+              <mesh position={[0, -0.24, 0.02]} rotation={[Math.PI / 2, 0, 0]}>
+                <cylinderGeometry args={[0.14, 0.14, 0.06, 20]} />
+                <meshStandardMaterial
+                  color="#F5D061"
+                  emissive="#B8860B"
+                  emissiveIntensity={0.55}
+                  metalness={0.92}
+                  roughness={0.18}
+                />
+              </mesh>
+            </group>
+          );
+        })}
+
+        {/* ===== TEXTURED TOP OCTAGONAL MIRACLE BOX FACE (FROM IMAGE 1) ===== */}
+        <mesh position={[0, 0.605, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[3.42, 3.42]} />
+          <meshStandardMaterial
+            map={topMap}
+            emissiveMap={emissiveMap}
+            emissive="#FFFFFF"
+            emissiveIntensity={0.78}
+            transparent
+            alphaTest={0.05}
+            roughness={0.28}
+            metalness={0.12}
+          />
+        </mesh>
+
+        {/* ===== HINGED OCTAGONAL MIRACLE BOX LID ===== */}
+        <group ref={lidPivotRef} position={[0, 0.59, -1.7]}>
+          {/* Gold Hinge Bar */}
+          <mesh rotation={[0, 0, Math.PI / 2]}>
+            <cylinderGeometry args={[0.05, 0.05, 1.35, 16]} />
+            <meshStandardMaterial
+              color="#F5D061"
+              metalness={0.95}
+              roughness={0.15}
+            />
+          </mesh>
+
+          {/* Lid Body extending forward from hinge */}
+          <group position={[0, 0.08, 1.7]}>
+            {/* Outer Deep Black & Crimson Lid Shell */}
+            <mesh rotation={[0, Math.PI / 8, 0]}>
+              <cylinderGeometry args={[1.66, 1.84, 0.2, 8]} />
+              <meshPhysicalMaterial
+                color="#190B14"
+                emissive="#3A0614"
+                emissiveIntensity={0.3}
+                roughness={0.16}
+                metalness={0.25}
+                clearcoat={1}
+              />
+            </mesh>
+            {/* Crimson Velvet Underside of Open Lid */}
+            <mesh position={[0, -0.105, 0]} rotation={[Math.PI / 2, 0, Math.PI / 8]}>
+              <circleGeometry args={[1.68, 8]} />
+              <meshStandardMaterial
+                color="#3D0614"
+                emissive="#1A0208"
+                emissiveIntensity={0.25}
+                roughness={0.85}
+                metalness={0.05}
+              />
+            </mesh>
+            {/* Gold Rim Accent around Lid */}
+            <mesh position={[0, -0.09, 0]} rotation={[0, Math.PI / 8, 0]}>
+              <cylinderGeometry args={[1.85, 1.85, 0.04, 8]} />
+              <meshStandardMaterial
+                color="#F5D061"
+                emissive="#A67C00"
+                emissiveIntensity={0.45}
+                metalness={0.92}
+                roughness={0.18}
+              />
+            </mesh>
+          </group>
+        </group>
+
+        {/* Subtle Glowing Golden Sanctuary Halo beneath the Miracle Box */}
+        <mesh position={[0, -0.66, 0]} rotation={[-Math.PI / 2, 0, Math.PI / 8]}>
+          <ringGeometry args={[2.05, 2.52, 8]} />
+          <meshBasicMaterial
+            color="#F5D061"
+            transparent
+            opacity={0.38}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      </group>
+    </Float>
+  );
+}
+
+interface FlyingKwamiProps {
+  kwami: Kwami;
+  index: number;
+  totalCount: number;
+  texture: THREE.Texture;
+  glowTexture: THREE.Texture;
+  phase: AppPhase;
+  isWinner: boolean;
+  isLeader1: boolean;
+  isLeader2: boolean;
+  isSurging: boolean;
+  pulseKey: number;
+  globalPointer: React.MutableRefObject<{ x: number; y: number }>;
+}
+
+/**
+ * Individual dynamically animated flying Kwami sprite with:
+ * - Smooth Figure-8 & Helical 3D orbital trajectories
+ * - Velocity-based banking/tilting & organic scale breathing
+ * - Colored additive aura glow + 3 lagging comet-trail sparkle motes
+ * - Interactive cursor attraction, excited spin/pop on hover, and floating name tag
+ * - Answer-boost surge closer to camera + Results hero spotlight finale
+ */
+function FlyingKwamiSprite({
+  kwami,
+  index,
+  totalCount,
+  texture,
+  glowTexture,
+  phase,
+  isWinner,
+  isLeader1,
+  isLeader2,
+  isSurging,
+  pulseKey,
+  globalPointer,
+}: FlyingKwamiProps) {
+  const groupRef = useRef<THREE.Group>(null);
+  const spriteTiltRef = useRef<THREE.Group>(null);
+  const auraMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const trailRefs = useRef<(THREE.Sprite | null)[]>([]);
+  const trailHistory = useRef<THREE.Vector3[]>([
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+  ]);
+
+  const [hovered, setHovered] = useState(false);
+  const spinVelocityRef = useRef(0);
+  const surgeEnergyRef = useRef(0);
+  const lastPulseRef = useRef(pulseKey);
+  const prevXRef = useRef(0);
+
+  // Trigger dramatic surge forward whenever this Kwami earned points on the latest answer!
+  useEffect(() => {
+    if (pulseKey !== lastPulseRef.current) {
+      lastPulseRef.current = pulseKey;
+      if (isSurging) {
+        surgeEnergyRef.current = 1.0;
+        spinVelocityRef.current = Math.PI * 2;
+      }
+    }
+  }, [pulseKey, isSurging]);
+
+  // Unique deterministic Figure-8 / Helix flight parameters per Kwami
+  const flight = useMemo(() => {
+    const golden = index * 2.39996;
+    const isTopTier = index < 7;
+    const rx = isTopTier ? 3.25 + (index % 3) * 0.45 : 4.25 + (index % 4) * 0.42;
+    const rz = isTopTier ? 2.1 + (index % 3) * 0.35 : 2.75 + (index % 4) * 0.35;
+    const baseY = 0.25 + ((index % 7) - 3) * 0.56 + (index % 2 === 0 ? 0.45 : 0.05);
+    const speed = (index % 2 === 0 ? 1 : -1) * (0.22 + (index % 5) * 0.045);
+    const useFigure8 = index % 3 !== 0; // Mix of Lissajous figure-8 & helical spirals
+    const bobFreq = 1.15 + (index % 5) * 0.22;
+    const bobAmp = 0.28 + (index % 3) * 0.1;
+    const baseSize = isTopTier ? 0.92 : 0.82;
+    return {
+      golden,
+      rx,
+      rz,
+      baseY,
+      speed,
+      useFigure8,
+      bobFreq,
+      bobAmp,
+      baseSize,
+    };
+  }, [index]);
+
+  useFrame((state, delta) => {
+    const grp = groupRef.current;
+    if (!grp) return;
+
+    const t = state.clock.elapsedTime;
+    const dt = Math.min(delta, 0.05);
+    const smooth = Math.min(1, dt * 4.2);
+
+    if (surgeEnergyRef.current > 0) {
+      surgeEnergyRef.current = Math.max(0, surgeEnergyRef.current - dt * 0.85);
+    }
+
+    let targetX = 0;
+    let targetY = 0;
+    let targetZ = 0;
+    let targetScale = flight.baseSize;
+
+    const isFinale = phase === "revealing" || phase === "results";
+
+    if (isFinale && isWinner) {
+      // Dramatic Hero Spotlight: winning Kwami flies front-and-center above the open Miracle Box
+      targetX = Math.sin(t * 1.1) * 0.18;
+      targetY = 1.28 + Math.sin(t * 2.1) * 0.14;
+      targetZ = 1.65;
+      targetScale = phase === "revealing" ? 2.15 : 1.85;
+    } else if (isFinale) {
+      // Celebratory Halo Ring: all other Kwamis form a luminous ring behind the Miracle Box
+      const ringAng = (index / totalCount) * Math.PI * 2 + t * 0.28;
+      const ringR = 4.35;
+      targetX = Math.cos(ringAng) * ringR;
+      targetY = 1.2 + Math.sin(ringAng * 2 + t) * 0.55;
+      targetZ = Math.sin(ringAng) * 2.3 - 1.5;
+      targetScale = flight.baseSize * 0.9;
+    } else {
+      // Dynamic Figure-8 & Helix 3D trajectories around & above the Miracle Box
+      const a = flight.golden + t * flight.speed;
+      const leaderTighten = isLeader1 ? 0.72 : isLeader2 ? 0.82 : 1.0;
+
+      if (flight.useFigure8) {
+        targetX = Math.sin(a) * flight.rx * leaderTighten;
+        targetZ = Math.sin(a * 2) * flight.rz * 0.72 * leaderTighten - 0.35;
+      } else {
+        targetX = Math.cos(a) * flight.rx * leaderTighten;
+        targetZ = Math.sin(a) * flight.rz * leaderTighten - 0.35;
+      }
+      targetY = flight.baseY + Math.sin(t * flight.bobFreq + flight.golden) * flight.bobAmp;
+
+      // Quiz answer surge: boosted Kwamis dart forward toward camera & box!
+      if (surgeEnergyRef.current > 0) {
+        const s = Math.sin(surgeEnergyRef.current * Math.PI);
+        targetX *= 1 - s * 0.32;
+        targetY += s * 0.55;
+        targetZ += s * 2.35;
+        targetScale *= 1 + s * 0.45;
+      }
+
+      // Top #1 & #2 leading Kwamis orbit noticeably closer & larger
+      if (isLeader1) {
+        targetZ += 0.75;
+        targetScale *= 1.32;
+      } else if (isLeader2) {
+        targetZ += 0.4;
+        targetScale *= 1.16;
+      }
+
+      // Interactive cursor swirl: nearby Kwamis playfully drift toward the pointer
+      const mx = globalPointer.current.x * 4.8;
+      const my = globalPointer.current.y * 2.9 + 0.4;
       const dx = mx - targetX;
       const dy = my - targetY;
       const dist = Math.sqrt(dx * dx + dy * dy);
-      if (dist < 2.6 && dist > 0.01) {
-        const pull = (1 - dist / 2.6) * 0.65;
+      if (dist < 2.8 && dist > 0.05) {
+        const pull = (1 - dist / 2.8) * 0.75;
         targetX += dx * pull * 0.45;
         targetY += dy * pull * 0.45;
+        targetZ += pull * 0.55;
       }
+    }
 
-      grp.position.x = THREE.MathUtils.lerp(grp.position.x, targetX, Math.min(1, delta * 4));
-      grp.position.y = THREE.MathUtils.lerp(grp.position.y, targetY, Math.min(1, delta * 4));
-      grp.position.z = THREE.MathUtils.lerp(grp.position.z, targetZ, Math.min(1, delta * 4));
+    if (hovered) {
+      targetScale *= 1.42;
+      targetZ += 0.45;
+    }
 
-      const isLeader = cfg.kwami.id === activeKwamiId;
-      const isHovered = hoveredIdx === i;
-      const desiredScale = isHovered ? 1.8 : isLeader ? 1.45 : 1.0;
-      const nextS = THREE.MathUtils.lerp(grp.scale.x, desiredScale, Math.min(1, delta * 7));
-      grp.scale.setScalar(nextS);
+    // Organic scale breathing
+    const breathe = 1 + Math.sin(t * 2.6 + index) * 0.05;
+    targetScale *= breathe;
+
+    grp.position.x = THREE.MathUtils.lerp(grp.position.x, targetX, smooth);
+    grp.position.y = THREE.MathUtils.lerp(grp.position.y, targetY, smooth);
+    grp.position.z = THREE.MathUtils.lerp(grp.position.z, targetZ, smooth);
+
+    const nextS = THREE.MathUtils.lerp(grp.scale.x, targetScale, Math.min(1, dt * 6));
+    grp.scale.setScalar(nextS);
+
+    // Banking/tilting into horizontal flight direction + excited spin on hover/surge
+    const vx = (grp.position.x - prevXRef.current) / Math.max(dt, 0.001);
+    prevXRef.current = grp.position.x;
+
+    if (spriteTiltRef.current) {
+      const bankTilt = THREE.MathUtils.clamp(-vx * 0.09, -0.32, 0.32);
+      spriteTiltRef.current.rotation.z = THREE.MathUtils.lerp(
+        spriteTiltRef.current.rotation.z,
+        bankTilt,
+        Math.min(1, dt * 7)
+      );
+
+      if (spinVelocityRef.current > 0.02) {
+        const step = Math.min(spinVelocityRef.current, dt * 11);
+        spriteTiltRef.current.rotation.y += step;
+        spinVelocityRef.current -= step;
+      } else {
+        spriteTiltRef.current.rotation.y = THREE.MathUtils.lerp(
+          spriteTiltRef.current.rotation.y,
+          0,
+          Math.min(1, dt * 6)
+        );
+      }
+    }
+
+    // Aura glow brightness reacts to hover, leader status, surge, and finale
+    if (auraMatRef.current) {
+      const targetOpacity =
+        hovered || (isFinale && isWinner)
+          ? 0.92
+          : surgeEnergyRef.current > 0.1
+            ? 0.88
+            : isLeader1
+              ? 0.72
+              : isLeader2
+                ? 0.56
+                : 0.38;
+      auraMatRef.current.opacity = THREE.MathUtils.lerp(
+        auraMatRef.current.opacity,
+        targetOpacity,
+        smooth
+      );
+    }
+
+    // Update trailing comet sparkle motes smoothly behind the Kwami's world position
+    const hist = trailHistory.current;
+    for (let k = hist.length - 1; k > 0; k--) {
+      hist[k].lerp(hist[k - 1], Math.min(1, dt * 12));
+    }
+    hist[0].copy(grp.position);
+
+    [1, 3, 5].forEach((histIdx, ti) => {
+      const sp = trailRefs.current[ti];
+      if (!sp) return;
+      sp.position.copy(hist[histIdx]);
+      const baseTrailScale =
+        (0.32 - ti * 0.08) *
+        (surgeEnergyRef.current > 0.1 || isLeader1 || (isFinale && isWinner) ? 1.5 : 1.0);
+      sp.scale.setScalar(baseTrailScale);
     });
   });
 
   return (
-    <group>
-      {orbConfigs.map((cfg, i) => {
-        const isHovered = hoveredIdx === i;
-        const isLeader = cfg.kwami.id === activeKwamiId;
-        return (
-          <group
-            key={cfg.kwami.id}
-            ref={(el) => {
-              meshRefs.current[i] = el;
-            }}
-            onPointerOver={(e) => {
-              e.stopPropagation();
-              setHoveredIdx(i);
-              const pan = Math.max(-1, Math.min(1, (e.point.x || 0) / 4));
-              soundEngine.playOrbHoverChime(i, pan);
-              document.body.style.cursor = "pointer";
-            }}
-            onPointerOut={() => {
-              setHoveredIdx((prev) => (prev === i ? null : prev));
-              document.body.style.cursor = "auto";
-            }}
-          >
-            {/* Glowing Kwami Orb Core */}
-            <mesh>
-              <sphereGeometry args={[cfg.size, 20, 20]} />
-              <meshStandardMaterial
-                color={cfg.kwami.colors.primary}
-                emissive={cfg.kwami.colors.glow}
-                emissiveIntensity={isHovered ? 3.8 : isLeader ? 2.6 : 1.75}
-                roughness={0.1}
-                metalness={0.2}
-              />
-            </mesh>
-            {/* Translucent Aura Halo */}
-            <mesh>
-              <sphereGeometry args={[cfg.size * 1.9, 16, 16]} />
+    <>
+      {/* Trailing Magical Comet Sparkles */}
+      {[0, 1, 2].map((ti) => (
+        <sprite
+          key={`trail-${kwami.id}-${ti}`}
+          ref={(el) => {
+            trailRefs.current[ti] = el;
+          }}
+        >
+          <spriteMaterial
+            map={glowTexture}
+            color={ti === 0 ? "#FFE9A3" : kwami.colors.glow}
+            transparent
+            opacity={0.72 - ti * 0.2}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+          />
+        </sprite>
+      ))}
+
+      {/* Flying Kwami Billboard Group */}
+      <group ref={groupRef} position={[0, 1.5, -2]}>
+        <Billboard follow lockX={false} lockY={false} lockZ={false}>
+          <group ref={spriteTiltRef}>
+            {/* Soft Colored Energy Aura Halo Behind the Kwami */}
+            <mesh position={[0, 0, -0.05]}>
+              <planeGeometry args={[1.48, 1.48]} />
               <meshBasicMaterial
-                color={cfg.kwami.colors.accent}
+                ref={auraMatRef}
+                map={glowTexture}
+                color={kwami.colors.glow}
                 transparent
-                opacity={isHovered ? 0.42 : isLeader ? 0.28 : 0.16}
+                opacity={0.42}
                 blending={THREE.AdditiveBlending}
                 depthWrite={false}
               />
             </mesh>
+
+            {/* Actual Transparent Kwami PNG Texture Plane */}
+            <mesh
+              onPointerOver={(e) => {
+                e.stopPropagation();
+                setHovered(true);
+                spinVelocityRef.current = Math.PI * 2;
+                const pan = Math.max(-1, Math.min(1, (e.point.x || 0) / 4));
+                soundEngine.playOrbHoverChime(index, pan);
+                document.body.style.cursor = "pointer";
+              }}
+              onPointerOut={() => {
+                setHovered(false);
+                document.body.style.cursor = "auto";
+              }}
+            >
+              <planeGeometry args={[1.05, 1.05]} />
+              <meshBasicMaterial
+                map={texture}
+                transparent
+                alphaTest={0.04}
+                toneMapped={false}
+              />
+            </mesh>
+
+            {/* Hero Spotlight Rings when Winning Kwami takes Center Stage */}
+            {(phase === "revealing" || phase === "results") && isWinner && (
+              <mesh position={[0, 0, -0.08]}>
+                <ringGeometry args={[0.64, 0.69, 48]} />
+                <meshBasicMaterial
+                  color="#F5D061"
+                  transparent
+                  opacity={0.85}
+                  blending={THREE.AdditiveBlending}
+                  depthWrite={false}
+                  side={THREE.DoubleSide}
+                />
+              </mesh>
+            )}
+
+            {/* Floating Hover Name Tag */}
+            {hovered && (
+              <Html
+                position={[0, 0.72, 0]}
+                center
+                style={{ pointerEvents: "none" }}
+              >
+                <div className="whitespace-nowrap rounded-full border border-amber-300/60 bg-[#120b1f]/90 px-3 py-1 text-[11px] font-semibold tracking-wide text-amber-100 shadow-[0_0_20px_rgba(245,208,97,0.45)] backdrop-blur-md">
+                  <span className="font-serif font-bold text-white">
+                    {kwami.name}
+                  </span>{" "}
+                  <span style={{ color: kwami.colors.accent }}>
+                    • {kwami.concept}
+                  </span>
+                </div>
+              </Html>
+            )}
           </group>
-        );
-      })}
+        </Billboard>
+      </group>
+    </>
+  );
+}
+
+/**
+ * Loads all 20 standard Kwami PNGs (+ Gimmi when Cosmic Fusion is active)
+ * and choreographs the entire animated 3D fleet.
+ */
+function FlyingKwamisFleet({
+  phase,
+  activeKwami,
+  topTwoKwamiIds,
+  surgingKwamiIds,
+  isGimmi,
+  pulseKey,
+  globalPointer,
+  glowTexture,
+}: {
+  phase: AppPhase;
+  activeKwami: Kwami;
+  topTwoKwamiIds: [KwamiId, KwamiId];
+  surgingKwamiIds: KwamiId[];
+  isGimmi: boolean;
+  pulseKey: number;
+  globalPointer: React.MutableRefObject<{ x: number; y: number }>;
+  glowTexture: THREE.Texture;
+}) {
+  const kwamisToRender = useMemo(() => {
+    return isGimmi ? [...STANDARD_KWAMIS, KWAMI_MAP.gimmi] : STANDARD_KWAMIS;
+  }, [isGimmi]);
+
+  const textureUrls = useMemo(
+    () => STANDARD_KWAMIS.map((k) => assetUrl(`/kwamis/${k.id}.png`)).concat(
+      assetUrl("/kwamis/gimmi.png")
+    ),
+    []
+  );
+
+  const textures = useTexture(textureUrls);
+
+  useEffect(() => {
+    textures.forEach((tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+    });
+  }, [textures]);
+
+  const textureById = useMemo(() => {
+    const map: Record<string, THREE.Texture> = {};
+    STANDARD_KWAMIS.forEach((k, idx) => {
+      map[k.id] = textures[idx];
+    });
+    map.gimmi = textures[STANDARD_KWAMIS.length];
+    return map;
+  }, [textures]);
+
+  const surgingSet = useMemo(() => new Set(surgingKwamiIds), [surgingKwamiIds]);
+
+  return (
+    <group>
+      {kwamisToRender.map((kwami, idx) => (
+        <FlyingKwamiSprite
+          key={kwami.id}
+          kwami={kwami}
+          index={idx}
+          totalCount={kwamisToRender.length}
+          texture={textureById[kwami.id]}
+          glowTexture={glowTexture}
+          phase={phase}
+          isWinner={activeKwami.id === kwami.id}
+          isLeader1={topTwoKwamiIds[0] === kwami.id}
+          isLeader2={topTwoKwamiIds[1] === kwami.id}
+          isSurging={surgingSet.has(kwami.id)}
+          pulseKey={pulseKey}
+          globalPointer={globalPointer}
+        />
+      ))}
     </group>
   );
 }
 
 /**
- * Spiraling mystical energy particle field reacting to Kwami color & answer surges.
+ * Soft glowing radial stardust particles swirling gently through the sanctuary.
  */
-function KwamiEnergyParticles({
+function SanctuaryStardust({
   primaryHex,
   accentHex,
   phase,
   isGimmi,
   pulseKey,
+  glowTexture,
 }: {
   primaryHex: string;
   accentHex: string;
   phase: AppPhase;
   isGimmi: boolean;
   pulseKey: number;
+  glowTexture: THREE.Texture;
 }) {
   const pointsRef = useRef<THREE.Points>(null);
   const materialRef = useRef<THREE.PointsMaterial>(null);
   const targetColor = useMemo(() => new THREE.Color(primaryHex), [primaryHex]);
   const accentColor = useMemo(() => new THREE.Color(accentHex), [accentHex]);
-  const particleMap = useGlowParticleTexture();
   const surgeRef = useRef(0);
   const lastPulseRef = useRef(pulseKey);
 
@@ -503,8 +1079,7 @@ function KwamiEnergyParticles({
     }
   }, [pulseKey]);
 
-  const count = 420;
-
+  const count = 260;
   const { positions, baseRadii, angles, heights, speeds } = useMemo(() => {
     const pos = new Float32Array(count * 3);
     const rad = new Float32Array(count);
@@ -514,15 +1089,13 @@ function KwamiEnergyParticles({
 
     for (let i = 0; i < count; i++) {
       const frac = i / count;
-      const r = 1.6 + (i % 23) * 0.24;
-      const a = frac * Math.PI * 26;
-      const y = (frac - 0.5) * 6.8;
-
+      const r = 1.8 + (i % 23) * 0.25;
+      const a = frac * Math.PI * 24;
+      const y = (frac - 0.45) * 6.5;
       rad[i] = r;
       ang[i] = a;
       hgt[i] = y;
-      spd[i] = 0.22 + (i % 7) * 0.075;
-
+      spd[i] = 0.16 + (i % 7) * 0.05;
       pos[i * 3] = Math.cos(a) * r;
       pos[i * 3 + 1] = y;
       pos[i * 3 + 2] = Math.sin(a) * r;
@@ -541,41 +1114,27 @@ function KwamiEnergyParticles({
     if (!pointsRef.current || !materialRef.current) return;
     const t = state.clock.elapsedTime;
     if (surgeRef.current > 0) {
-      surgeRef.current = Math.max(0, surgeRef.current - delta * 1.5);
+      surgeRef.current = Math.max(0, surgeRef.current - delta * 1.4);
     }
 
     const posAttr = pointsRef.current.geometry.attributes
       .position as THREE.BufferAttribute;
 
-    const burstMultiplier =
-      (phase === "opening"
-        ? 1.35
-        : phase === "revealing"
-          ? 1.65
-          : phase === "results"
-            ? 1.15
-            : 1.05) +
-      surgeRef.current * 0.45;
-
-    const spinMultiplier =
-      (phase === "revealing" ? 2.2 : phase === "opening" ? 1.7 : 0.65) +
-      surgeRef.current * 1.2;
+    const radiusBoost =
+      (phase === "revealing" ? 1.35 : 1.0) + surgeRef.current * 0.35;
 
     for (let i = 0; i < count; i++) {
-      const a = angles[i] + t * speeds[i] * spinMultiplier;
-      const r =
-        baseRadii[i] * burstMultiplier + Math.sin(t * 1.2 + i * 0.3) * 0.16;
-      const y =
-        ((heights[i] + t * (0.28 + (i % 5) * 0.05) + 3.5) % 7.0) - 3.3;
-
+      const a = angles[i] + t * speeds[i];
+      const r = baseRadii[i] * radiusBoost;
+      const y = ((heights[i] + t * 0.22 + 3.2) % 6.6) - 3.0;
       posAttr.setXYZ(i, Math.cos(a) * r, y, Math.sin(a) * r);
     }
     posAttr.needsUpdate = true;
 
     const desired = isGimmi
-      ? targetColor.clone().lerp(accentColor, (Math.sin(t * 2.0) + 1) * 0.5)
+      ? targetColor.clone().lerp(accentColor, (Math.sin(t * 2) + 1) * 0.5)
       : targetColor;
-    materialRef.current.color.lerp(desired, Math.min(1, delta * 3.0));
+    materialRef.current.color.lerp(desired, Math.min(1, delta * 3));
   });
 
   return (
@@ -590,11 +1149,11 @@ function KwamiEnergyParticles({
       </bufferGeometry>
       <pointsMaterial
         ref={materialRef}
-        map={particleMap}
-        size={0.18}
+        map={glowTexture}
+        size={0.17}
         color={primaryHex}
         transparent
-        opacity={0.95}
+        opacity={0.85}
         alphaTest={0.01}
         depthWrite={false}
         blending={THREE.AdditiveBlending}
@@ -604,481 +1163,7 @@ function KwamiEnergyParticles({
 }
 
 /**
- * Large, bright Octagonal 3D Chinese Miracle Box with red-and-gold lacquer shaders,
- * animated lid + radial zodiac drawers with interactive hover runes, floating golden
- * sanctuary zodiac rings, and the radiant 3D Kwami Energy Core.
- */
-function MiracleBoxCenterpiece({
-  phase,
-  activeKwami,
-  isGimmi,
-}: {
-  phase: AppPhase;
-  activeKwami: Kwami;
-  isGimmi: boolean;
-}) {
-  const rootRef = useRef<THREE.Group>(null);
-  const lidRef = useRef<THREE.Group>(null);
-  const drawersRef = useRef<THREE.Group>(null);
-  const orbGroupRef = useRef<THREE.Group>(null);
-  const ring1Ref = useRef<THREE.Mesh>(null);
-  const ring2Ref = useRef<THREE.Mesh>(null);
-  const outerZodiacRingRef = useRef<THREE.Group>(null);
-  const outerTiltRingRef = useRef<THREE.Mesh>(null);
-  const coreMatRef = useRef<THREE.MeshStandardMaterial>(null);
-  const coreLightRef = useRef<THREE.PointLight>(null);
-  const [hoveredRune, setHoveredRune] = useState<number | null>(null);
-
-  const primaryColor = useMemo(
-    () => new THREE.Color(activeKwami.colors.primary),
-    [activeKwami.colors.primary]
-  );
-  const secondaryColor = useMemo(
-    () => new THREE.Color(activeKwami.colors.secondary),
-    [activeKwami.colors.secondary]
-  );
-  const glowColor = useMemo(
-    () => new THREE.Color(activeKwami.colors.glow),
-    [activeKwami.colors.glow]
-  );
-
-  const cornerAngles = useMemo(
-    () => Array.from({ length: 8 }, (_, i) => (i * Math.PI) / 4 + Math.PI / 8),
-    []
-  );
-
-  const zodiacAngles = useMemo(
-    () =>
-      Array.from(
-        { length: ZODIAC_COUNT },
-        (_, i) => (i * Math.PI * 2) / ZODIAC_COUNT
-      ),
-    []
-  );
-
-  useFrame((state, delta) => {
-    const t = state.clock.elapsedTime;
-    const smooth = Math.min(1, delta * 3.2);
-
-    if (rootRef.current) {
-      const rotSpeed =
-        phase === "revealing"
-          ? 1.05
-          : phase === "opening"
-            ? 0.72
-            : phase === "landing"
-              ? 0.28
-              : 0.2;
-      rootRef.current.rotation.y += delta * rotSpeed;
-
-      const targetScale =
-        phase === "landing" ? 1.24 : phase === "quiz" ? 1.15 : 1.18;
-      rootRef.current.scale.setScalar(
-        THREE.MathUtils.lerp(rootRef.current.scale.x, targetScale, smooth)
-      );
-    }
-
-    const isOpen = phase !== "landing";
-    if (lidRef.current) {
-      const targetY =
-        phase === "landing"
-          ? 0.64
-          : phase === "opening"
-            ? 2.25
-            : phase === "quiz"
-              ? 2.05
-              : 2.75;
-      const targetScale =
-        phase === "results" || phase === "revealing" ? 0.65 : 1.0;
-      lidRef.current.position.y = THREE.MathUtils.lerp(
-        lidRef.current.position.y,
-        targetY,
-        smooth
-      );
-      lidRef.current.scale.setScalar(
-        THREE.MathUtils.lerp(lidRef.current.scale.x, targetScale, smooth)
-      );
-      lidRef.current.rotation.y = THREE.MathUtils.lerp(
-        lidRef.current.rotation.y,
-        isOpen ? Math.PI / 4 : 0,
-        smooth
-      );
-    }
-
-    if (drawersRef.current) {
-      const targetExpand =
-        phase === "landing" ? 1.0 : phase === "opening" ? 1.26 : 1.2;
-      drawersRef.current.scale.x = THREE.MathUtils.lerp(
-        drawersRef.current.scale.x,
-        targetExpand,
-        smooth
-      );
-      drawersRef.current.scale.z = THREE.MathUtils.lerp(
-        drawersRef.current.scale.z,
-        targetExpand,
-        smooth
-      );
-    }
-
-    if (orbGroupRef.current) {
-      const targetOrbY =
-        phase === "landing"
-          ? 0.25
-          : phase === "opening"
-            ? 1.2
-            : phase === "quiz"
-              ? 1.15
-              : 1.4;
-      const targetOrbScale =
-        phase === "landing"
-          ? 0.45
-          : phase === "quiz"
-            ? 0.85
-            : phase === "revealing"
-              ? 1.3
-              : 1.12;
-
-      orbGroupRef.current.position.y = THREE.MathUtils.lerp(
-        orbGroupRef.current.position.y,
-        targetOrbY + Math.sin(t * 2.1) * 0.1,
-        smooth
-      );
-      const nextScale = THREE.MathUtils.lerp(
-        orbGroupRef.current.scale.x,
-        targetOrbScale,
-        smooth
-      );
-      orbGroupRef.current.scale.setScalar(nextScale);
-    }
-
-    if (ring1Ref.current) {
-      ring1Ref.current.rotation.x = t * 0.9;
-      ring1Ref.current.rotation.y = t * 0.55;
-    }
-    if (ring2Ref.current) {
-      ring2Ref.current.rotation.x = -t * 0.65;
-      ring2Ref.current.rotation.z = t * 0.85;
-    }
-    if (outerZodiacRingRef.current) {
-      outerZodiacRingRef.current.rotation.y = -t * 0.25;
-      outerZodiacRingRef.current.rotation.z = Math.sin(t * 0.4) * 0.12;
-    }
-    if (outerTiltRingRef.current) {
-      outerTiltRingRef.current.rotation.x = Math.PI / 2.4 + Math.sin(t * 0.5) * 0.15;
-      outerTiltRingRef.current.rotation.z = t * 0.18;
-    }
-
-    if (coreMatRef.current) {
-      const liveColor = isGimmi
-        ? primaryColor
-            .clone()
-            .lerp(secondaryColor, (Math.sin(t * 2.6) + 1) * 0.5)
-        : primaryColor;
-      coreMatRef.current.color.lerp(liveColor, smooth);
-      coreMatRef.current.emissive.lerp(glowColor, smooth);
-    }
-
-    if (coreLightRef.current) {
-      coreLightRef.current.color.lerp(glowColor, smooth);
-      const targetIntensity =
-        phase === "revealing"
-          ? 12.0
-          : phase === "results"
-            ? 8.5
-            : phase === "opening"
-              ? 9.0
-              : 6.5;
-      coreLightRef.current.intensity = THREE.MathUtils.lerp(
-        coreLightRef.current.intensity,
-        targetIntensity,
-        smooth
-      );
-    }
-  });
-
-  return (
-    <Float
-      speed={phase === "landing" ? 1.8 : 1.2}
-      rotationIntensity={phase === "landing" ? 0.14 : 0.06}
-      floatIntensity={0.28}
-    >
-      <group ref={rootRef} position={[0, -0.35, 0]}>
-        {/* ===== OCTAGONAL MIRACLE BOX BASE ===== */}
-        <mesh castShadow receiveShadow position={[0, 0, 0]}>
-          <cylinderGeometry args={[1.68, 1.82, 1.15, 8]} />
-          <meshPhysicalMaterial
-            color="#260A14"
-            emissive="#4A0716"
-            emissiveIntensity={0.35}
-            roughness={0.16}
-            metalness={0.3}
-            clearcoat={1}
-            clearcoatRoughness={0.08}
-          />
-        </mesh>
-
-        {/* Crimson Lacquer Inner Rim Collar */}
-        <mesh position={[0, 0.54, 0]}>
-          <cylinderGeometry args={[1.6, 1.66, 0.18, 8]} />
-          <meshPhysicalMaterial
-            color="#B9122B"
-            emissive="#6B0818"
-            emissiveIntensity={0.45}
-            roughness={0.15}
-            metalness={0.22}
-            clearcoat={1}
-            clearcoatRoughness={0.1}
-          />
-        </mesh>
-
-        {/* Gold Base & Top Trim Rings */}
-        <mesh position={[0, -0.56, 0]}>
-          <cylinderGeometry args={[1.86, 1.88, 0.11, 8]} />
-          <meshStandardMaterial
-            color="#F5D061"
-            emissive="#B8860B"
-            emissiveIntensity={0.45}
-            metalness={0.88}
-            roughness={0.18}
-          />
-        </mesh>
-        <mesh position={[0, 0.59, 0]}>
-          <cylinderGeometry args={[1.73, 1.73, 0.08, 8]} />
-          <meshStandardMaterial
-            color="#FFE082"
-            emissive="#D4AF37"
-            emissiveIntensity={0.55}
-            metalness={0.9}
-            roughness={0.16}
-          />
-        </mesh>
-
-        {/* 8 Gold Corner Filigree Pillars */}
-        {cornerAngles.map((ang, idx) => (
-          <mesh
-            key={idx}
-            position={[Math.cos(ang) * 1.74, 0, Math.sin(ang) * 1.74]}
-            rotation={[0, -ang, 0]}
-          >
-            <boxGeometry args={[0.11, 1.18, 0.11]} />
-            <meshStandardMaterial
-              color="#F5D061"
-              emissive="#B8860B"
-              emissiveIntensity={0.45}
-              metalness={0.92}
-              roughness={0.16}
-            />
-          </mesh>
-        ))}
-
-        {/* ===== RADIAL ZODIAC DRAWER RING (12 INTERACTIVE RUNES) ===== */}
-        <group ref={drawersRef} position={[0, 0.02, 0]}>
-          {zodiacAngles.map((ang, idx) => {
-            const r = 1.7;
-            const isHovered = hoveredRune === idx;
-            return (
-              <group
-                key={idx}
-                position={[Math.cos(ang) * r, 0, Math.sin(ang) * r]}
-                rotation={[0, -ang + Math.PI / 2, 0]}
-                onPointerOver={(e) => {
-                  e.stopPropagation();
-                  setHoveredRune(idx);
-                  soundEngine.playOrbHoverChime(idx + 3);
-                  document.body.style.cursor = "pointer";
-                }}
-                onPointerOut={() => {
-                  setHoveredRune((prev) => (prev === idx ? null : prev));
-                  document.body.style.cursor = "auto";
-                }}
-              >
-                <mesh>
-                  <boxGeometry args={[0.45, 0.48, 0.16]} />
-                  <meshPhysicalMaterial
-                    color="#9E1027"
-                    emissive="#4A0714"
-                    emissiveIntensity={isHovered ? 0.9 : 0.35}
-                    roughness={0.18}
-                    metalness={0.22}
-                    clearcoat={0.95}
-                  />
-                </mesh>
-                <mesh
-                  position={[0, 0, 0.1]}
-                  scale={isHovered ? 1.55 : 1.0}
-                >
-                  <octahedronGeometry args={[0.1, 0]} />
-                  <meshStandardMaterial
-                    color="#FFF3C4"
-                    emissive={isHovered ? "#FFFFFF" : activeKwami.colors.accent}
-                    emissiveIntensity={isHovered ? 3.8 : 2.1}
-                    metalness={0.45}
-                    roughness={0.15}
-                  />
-                </mesh>
-              </group>
-            );
-          })}
-        </group>
-
-        {/* ===== ANIMATED OCTAGONAL MIRACLE BOX LID ===== */}
-        <group ref={lidRef} position={[0, 0.64, 0]}>
-          <mesh position={[0, 0.15, 0]}>
-            <cylinderGeometry args={[1.46, 1.72, 0.3, 8]} />
-            <meshPhysicalMaterial
-              color="#B9122B"
-              emissive="#580614"
-              emissiveIntensity={0.45}
-              roughness={0.14}
-              metalness={0.22}
-              clearcoat={1}
-              clearcoatRoughness={0.08}
-            />
-          </mesh>
-          <mesh position={[0, 0.32, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <ringGeometry args={[0.5, 0.72, 8]} />
-            <meshStandardMaterial
-              color="#FFE082"
-              emissive="#F5D061"
-              emissiveIntensity={0.85}
-              metalness={0.9}
-              roughness={0.15}
-              side={THREE.DoubleSide}
-            />
-          </mesh>
-          <mesh position={[0, 0.33, 0]}>
-            <cylinderGeometry args={[0.4, 0.44, 0.07, 24]} />
-            <meshStandardMaterial
-              color="#1A0E16"
-              emissive={activeKwami.colors.primary}
-              emissiveIntensity={1.1}
-              metalness={0.7}
-              roughness={0.18}
-            />
-          </mesh>
-        </group>
-
-        {/* ===== WIDE FLOATING GOLDEN ZODIAC RINGS (FRAMING THE QUIZ CARD) ===== */}
-        <group ref={outerZodiacRingRef} position={[0, 0.55, 0]}>
-          <mesh rotation={[Math.PI / 2, 0, 0]}>
-            <torusGeometry args={[2.95, 0.036, 16, 96]} />
-            <meshStandardMaterial
-              color="#FFE082"
-              emissive="#D4AF37"
-              emissiveIntensity={1.25}
-              metalness={0.92}
-              roughness={0.15}
-            />
-          </mesh>
-          {zodiacAngles.map((ang, idx) => (
-            <mesh
-              key={`outer-gem-${idx}`}
-              position={[Math.cos(ang) * 2.95, 0, Math.sin(ang) * 2.95]}
-            >
-              <octahedronGeometry args={[0.09, 0]} />
-              <meshStandardMaterial
-                color="#FFF7D6"
-                emissive={activeKwami.colors.glow}
-                emissiveIntensity={2.2}
-              />
-            </mesh>
-          ))}
-        </group>
-
-        <mesh ref={outerTiltRingRef} position={[0, 0.75, 0]}>
-          <torusGeometry args={[3.55, 0.026, 16, 96]} />
-          <meshStandardMaterial
-            color={activeKwami.colors.accent}
-            emissive={activeKwami.colors.glow}
-            emissiveIntensity={1.35}
-            metalness={0.85}
-            roughness={0.18}
-          />
-        </mesh>
-
-        {/* ===== INNER RADIANT KWAMI ENERGY ORB / EMBLEM ===== */}
-        <group ref={orbGroupRef} position={[0, 0.25, 0]}>
-          <pointLight
-            ref={coreLightRef}
-            color={activeKwami.colors.glow}
-            intensity={7}
-            distance={16}
-          />
-
-          <mesh>
-            <icosahedronGeometry args={[0.56, 4]} />
-            <meshStandardMaterial
-              ref={coreMatRef}
-              color={activeKwami.colors.primary}
-              emissive={activeKwami.colors.glow}
-              emissiveIntensity={2.2}
-              roughness={0.1}
-              metalness={0.3}
-            />
-          </mesh>
-
-          {isGimmi && (
-            <>
-              <mesh position={[-0.72, 0.14, 0]}>
-                <sphereGeometry args={[0.22, 24, 24]} />
-                <meshStandardMaterial
-                  color="#FF2E63"
-                  emissive="#FF2E63"
-                  emissiveIntensity={2.8}
-                />
-              </mesh>
-              <mesh position={[0.72, -0.14, 0]}>
-                <sphereGeometry args={[0.22, 24, 24]} />
-                <meshStandardMaterial
-                  color="#08D9D6"
-                  emissive="#08D9D6"
-                  emissiveIntensity={2.8}
-                />
-              </mesh>
-            </>
-          )}
-
-          <mesh ref={ring1Ref}>
-            <torusGeometry args={[0.96, 0.032, 16, 64]} />
-            <meshStandardMaterial
-              color="#FFE082"
-              emissive="#F5D061"
-              emissiveIntensity={1.1}
-              metalness={0.95}
-              roughness={0.12}
-            />
-          </mesh>
-          <mesh ref={ring2Ref}>
-            <torusGeometry args={[1.22, 0.024, 16, 64]} />
-            <meshStandardMaterial
-              color={activeKwami.colors.accent}
-              emissive={activeKwami.colors.glow}
-              emissiveIntensity={1.25}
-              metalness={0.85}
-              roughness={0.18}
-            />
-          </mesh>
-        </group>
-
-        {/* Illuminated Sanctuary Pedestal Halo on Floor */}
-        <mesh position={[0, -0.72, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[2.0, 2.55, 8]} />
-          <meshBasicMaterial
-            color="#F5D061"
-            transparent
-            opacity={0.42}
-            blending={THREE.AdditiveBlending}
-            depthWrite={false}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-      </group>
-    </Float>
-  );
-}
-
-/**
- * Dynamic ambient sanctuary lighting shifting smoothly with Kwami resonance.
+ * Dynamic ambient Parisian sanctuary lighting smoothly transitioning with Kwami resonance.
  */
 function SanctuaryLights({
   primaryHex,
@@ -1089,47 +1174,33 @@ function SanctuaryLights({
 }) {
   const keyLightRef = useRef<THREE.SpotLight>(null);
   const rimLightRef = useRef<THREE.PointLight>(null);
-  const fillLightRef = useRef<THREE.PointLight>(null);
   const targetKey = useMemo(() => new THREE.Color(primaryHex), [primaryHex]);
   const targetRim = useMemo(() => new THREE.Color(accentHex), [accentHex]);
 
   useFrame((_, delta) => {
     const smooth = Math.min(1, delta * 2.8);
-    if (keyLightRef.current) {
-      keyLightRef.current.color.lerp(targetKey, smooth);
-    }
-    if (rimLightRef.current) {
-      rimLightRef.current.color.lerp(targetRim, smooth);
-    }
-    if (fillLightRef.current) {
-      fillLightRef.current.color.lerp(targetKey, smooth);
-    }
+    if (keyLightRef.current) keyLightRef.current.color.lerp(targetKey, smooth);
+    if (rimLightRef.current) rimLightRef.current.color.lerp(targetRim, smooth);
   });
 
   return (
     <>
-      <ambientLight intensity={0.75} color="#FFF3DC" />
-      <hemisphereLight args={["#FFE4B5", "#240C30", 0.85]} />
-      <directionalLight position={[4, 8, 6]} intensity={2.1} color="#FFE9C2" />
+      <ambientLight intensity={0.95} color="#FFF6E5" />
+      <hemisphereLight args={["#FFEBD2", "#240C30", 0.9]} />
+      <directionalLight position={[3, 9, 6]} intensity={2.2} color="#FFF0D4" />
       <spotLight
         ref={keyLightRef}
         position={[-5, 6, 5]}
         angle={0.65}
         penumbra={0.75}
-        intensity={4.5}
+        intensity={4.0}
         color={primaryHex}
       />
       <pointLight
         ref={rimLightRef}
-        position={[4.5, 1.5, -3.5]}
-        intensity={4.2}
+        position={[4.5, 2.0, -3.5]}
+        intensity={3.6}
         color={accentHex}
-      />
-      <pointLight
-        ref={fillLightRef}
-        position={[-4.5, -0.5, 3.5]}
-        intensity={3.5}
-        color={primaryHex}
       />
     </>
   );
@@ -1138,16 +1209,19 @@ function SanctuaryLights({
 function SceneContents({
   phase,
   activeKwami,
+  topTwoKwamiIds,
+  surgingKwamiIds,
   progress,
   isGimmi,
   pulseKey,
   pulseColor,
 }: Omit<MiracleBoxSceneProps, "onWebGLError">) {
   const globalPointer = useGlobalPointer();
+  const glowTexture = useGlowTexture();
 
   return (
     <>
-      <fog attach="fog" args={["#070510", 9, 26]} />
+      <fog attach="fog" args={["#070510", 10, 28]} />
       <SanctuaryLights
         primaryHex={activeKwami.colors.primary}
         accentHex={activeKwami.colors.accent}
@@ -1162,32 +1236,38 @@ function SceneContents({
         accentHex={activeKwami.colors.accent}
         phase={phase}
       />
-      <MiracleBoxCenterpiece
-        phase={phase}
-        activeKwami={activeKwami}
-        isGimmi={isGimmi}
-      />
-      <OrbitingKwamiOrbs
-        activeKwamiId={activeKwami.id}
-        globalPointer={globalPointer}
-        phase={phase}
-        pulseKey={pulseKey}
-      />
+
+      {/* Textures load cleanly inside inner Suspense without remounting Canvas */}
+      <Suspense fallback={null}>
+        <TexturedMiracleBox phase={phase} activeKwami={activeKwami} />
+        <FlyingKwamisFleet
+          phase={phase}
+          activeKwami={activeKwami}
+          topTwoKwamiIds={topTwoKwamiIds}
+          surgingKwamiIds={surgingKwamiIds}
+          isGimmi={isGimmi}
+          pulseKey={pulseKey}
+          globalPointer={globalPointer}
+          glowTexture={glowTexture}
+        />
+      </Suspense>
+
       <AnswerShockwave pulseKey={pulseKey} pulseColor={pulseColor} />
-      <KwamiEnergyParticles
+      <SanctuaryStardust
         primaryHex={activeKwami.colors.primary}
         accentHex={activeKwami.colors.accent}
         phase={phase}
         isGimmi={isGimmi}
         pulseKey={pulseKey}
+        glowTexture={glowTexture}
       />
       <Sparkles
-        count={95}
+        count={80}
         scale={11}
-        size={3.0}
-        speed={0.45}
+        size={2.6}
+        speed={0.4}
         color={activeKwami.colors.accent}
-        opacity={0.75}
+        opacity={0.7}
       />
     </>
   );
@@ -1196,6 +1276,8 @@ function SceneContents({
 export default function MiracleBoxScene({
   phase,
   activeKwami,
+  topTwoKwamiIds,
+  surgingKwamiIds,
   progress,
   isGimmi,
   pulseKey,
@@ -1207,7 +1289,7 @@ export default function MiracleBoxScene({
       <Canvas
         className="w-full h-full block"
         dpr={[1, 1.75]}
-        camera={{ position: [0, 2.15, 6.1], fov: 46, near: 0.1, far: 60 }}
+        camera={{ position: [0, 3.25, 5.9], fov: 46, near: 0.1, far: 60 }}
         gl={{
           antialias: true,
           alpha: true,
@@ -1227,6 +1309,8 @@ export default function MiracleBoxScene({
         <SceneContents
           phase={phase}
           activeKwami={activeKwami}
+          topTwoKwamiIds={topTwoKwamiIds}
+          surgingKwamiIds={surgingKwamiIds}
           progress={progress}
           isGimmi={isGimmi}
           pulseKey={pulseKey}
