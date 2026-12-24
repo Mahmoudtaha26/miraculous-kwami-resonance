@@ -64,14 +64,14 @@ export function ResultsDashboard({
       initial={{ opacity: 0, y: 26 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.65, ease: "easeOut" }}
-      className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 pb-20 pt-4"
+      className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 pb-20 pt-4 pointer-events-none"
     >
       {/* Cosmic Fusion Special Banner (Gimmi Only) */}
       {isGimmiUnlocked && (
         <motion.div
           initial={{ opacity: 0, scale: 0.96 }}
           animate={{ opacity: 1, scale: 1 }}
-          className="rounded-3xl border border-fuchsia-400/50 bg-gradient-to-r from-[#FF2E63]/25 via-purple-900/55 to-[#08D9D6]/25 p-5 text-center backdrop-blur-xl shadow-[0_0_55px_rgba(232,121,249,0.3)]"
+          className="pointer-events-auto rounded-3xl border border-fuchsia-400/50 bg-gradient-to-r from-[#FF2E63]/25 via-purple-900/55 to-[#08D9D6]/25 p-5 text-center backdrop-blur-md shadow-[0_0_55px_rgba(232,121,249,0.3)]"
         >
           <div className="inline-flex items-center gap-2 rounded-full border border-amber-300/60 bg-black/50 px-4 py-1 text-xs font-bold uppercase tracking-[0.2em] text-amber-200">
             <Sparkles className="h-3.5 w-3.5 text-fuchsia-300" />
@@ -84,12 +84,12 @@ export function ResultsDashboard({
 
       {/* Primary Kwami Reveal Card */}
       <div
-        className="relative overflow-hidden rounded-3xl border p-6 sm:p-9 backdrop-blur-xl shadow-[0_25px_90px_rgba(0,0,0,0.65)]"
+        className="pointer-events-auto relative overflow-hidden rounded-3xl border p-6 sm:p-9 backdrop-blur-md shadow-[0_25px_90px_rgba(0,0,0,0.55)]"
         style={{
           borderColor: `${kwami.colors.primary}66`,
           background: isGimmiUnlocked
-            ? "linear-gradient(145deg, rgba(255,46,99,0.18) 0%, rgba(16,9,24,0.92) 48%, rgba(8,217,214,0.18) 100%)"
-            : `linear-gradient(145deg, ${kwami.colors.primary}22 0%, rgba(16,9,24,0.92) 55%, ${kwami.colors.secondary}44 100%)`,
+            ? "linear-gradient(145deg, rgba(255,46,99,0.2) 0%, rgba(18,14,31,0.68) 48%, rgba(8,217,214,0.2) 100%)"
+            : `linear-gradient(145deg, ${kwami.colors.primary}26 0%, rgba(18,14,31,0.68) 55%, ${kwami.colors.secondary}44 100%)`,
         }}
       >
         {/* Top Row: Emblem + Identity */}
@@ -227,7 +227,7 @@ export function ResultsDashboard({
 
       {/* Miraculous Unification Card (Triggered when #1 and #2 are within 8%) */}
       {unification && (
-        <div className="rounded-3xl border border-amber-300/45 bg-gradient-to-r from-amber-500/15 via-[#170C22]/90 to-rose-500/15 p-6 backdrop-blur-xl shadow-[0_0_40px_rgba(212,175,55,0.16)]">
+        <div className="pointer-events-auto rounded-3xl border border-amber-300/45 bg-gradient-to-r from-amber-500/18 via-[#120e1f]/65 to-rose-500/18 p-6 backdrop-blur-md shadow-[0_0_40px_rgba(212,175,55,0.18)]">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <div className="inline-flex items-center gap-2 rounded-full border border-amber-300/50 bg-amber-400/15 px-3 py-1 text-[11px] font-bold uppercase tracking-widest text-amber-200">
@@ -256,7 +256,7 @@ export function ResultsDashboard({
       {/* 8-Axis Soul Radar + Top Runner-Ups Grid */}
       <div className="grid gap-6 lg:grid-cols-2">
         {/* Soul Radar Chart Card */}
-        <div className="rounded-3xl border border-amber-400/25 bg-[#120A1B]/85 p-6 backdrop-blur-xl">
+        <div className="pointer-events-auto rounded-3xl border border-amber-300/30 bg-[#120e1f]/60 p-6 backdrop-blur-md">
           <h2 className="font-serif text-xl font-bold text-amber-100">
             8-Axis Soul Resonance Radar
           </h2>
@@ -270,7 +270,7 @@ export function ResultsDashboard({
         </div>
 
         {/* Runner-Ups & Actions */}
-        <div className="flex flex-col justify-between gap-6 rounded-3xl border border-amber-400/25 bg-[#120A1B]/85 p-6 backdrop-blur-xl">
+        <div className="pointer-events-auto flex flex-col justify-between gap-6 rounded-3xl border border-amber-300/30 bg-[#120e1f]/60 p-6 backdrop-blur-md">
           <div>
             <h2 className="font-serif text-xl font-bold text-amber-100">
               Closest Secondary Resonances

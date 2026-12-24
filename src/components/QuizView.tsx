@@ -81,9 +81,9 @@ export function QuizView({
   const percentComplete = Math.round(((currentIndex + 1) / QUESTIONS.length) * 100);
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 pb-16 pt-4">
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-4 pb-16 pt-2 pointer-events-none">
       {/* 5-Act Progress Header */}
-      <div className="rounded-2xl border border-amber-400/25 bg-[#120A1B]/80 p-4 backdrop-blur-md shadow-xl">
+      <div className="pointer-events-auto rounded-2xl border border-amber-300/30 bg-[#120e1f]/55 p-4 backdrop-blur-md shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
             <span className="rounded-full border border-amber-400/40 bg-amber-400/15 px-2.5 py-0.5 font-bold uppercase tracking-wider text-amber-200">
@@ -156,7 +156,7 @@ export function QuizView({
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: -14, scale: 0.99 }}
           transition={{ duration: 0.24, ease: "easeOut" }}
-          className="rounded-3xl border border-amber-400/30 bg-[#120A1B]/82 p-6 sm:p-8 backdrop-blur-xl shadow-[0_20px_70px_rgba(0,0,0,0.55)]"
+          className="pointer-events-auto rounded-3xl border border-amber-300/35 bg-[#120e1f]/55 p-6 sm:p-7 backdrop-blur-md shadow-[0_20px_70px_rgba(0,0,0,0.45)]"
         >
           {question.flavor && (
             <p className="mb-2 text-xs italic tracking-wide text-amber-300/80">
@@ -177,8 +177,8 @@ export function QuizView({
                   onClick={() => onSelectAnswer(question.id, opt.label)}
                   className={`group relative flex items-start gap-3.5 rounded-2xl border p-4 text-left transition-all duration-200 cursor-pointer ${
                     isSelected
-                      ? "border-amber-300 bg-amber-400/20 shadow-[0_0_24px_rgba(245,208,97,0.22)]"
-                      : "border-white/12 bg-white/[0.04] hover:border-amber-400/50 hover:bg-white/[0.08]"
+                      ? "border-amber-300 bg-amber-400/25 shadow-[0_0_24px_rgba(245,208,97,0.28)]"
+                      : "border-white/15 bg-[#0e0a1a]/45 hover:border-amber-300/60 hover:bg-[#19122b]/65"
                   }`}
                 >
                   <span

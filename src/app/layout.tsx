@@ -27,7 +27,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`${cinzel.variable} ${jakarta.variable} dark`}>
-      <body className="min-h-screen bg-[#090510] font-sans text-amber-50 antialiased">
+      <body className="min-h-screen bg-[#070510] font-sans text-amber-50 antialiased">
         {children}
       </body>
     </html>
